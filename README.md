@@ -48,7 +48,7 @@ The genre data is all in `Source/Genres.h`. The values are sensible starting poi
 ### Easiest: let GitHub build it
 1. Create a GitHub repository and upload this folder (keep the `.github` folder).
 2. Open the **Actions** tab. The *Build MixPilot* workflow runs automatically.
-3. When it finishes, download **MixPilot-VST3-Windows** (or macOS) from the run's *Artifacts*.
+3. When it finishes, download **MixPilot-VST3-Windows** from the run's *Artifacts*. For the Mac version, start a build by hand first: **Actions → Build MixPilot → Run workflow**.
 4. Unzip it and copy `MixPilot.vst3` to:
    - Windows: `C:\Program Files\Common Files\VST3\`
    - macOS: `~/Library/Audio/Plug-Ins/VST3/`. The build is unsigned, so run `xattr -cr ~/Library/Audio/Plug-Ins/VST3/MixPilot.vst3` once.

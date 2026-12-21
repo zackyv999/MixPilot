@@ -1,32 +1,43 @@
 name: Build MixPilot
 
+# Every push builds the Windows plugin.
+# To build the Mac plugin too: Actions tab > Build MixPilot > Run workflow.
 on:
   push:
   workflow_dispatch:
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            name: Windows
-            configure: cmake -B build -A x64
-          - os: macos-latest
-            name: macOS
-            configure: cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
-    runs-on: ${{ matrix.os }}
+  windows:
+    name: Windows
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
       - name: Show tools
         run: cmake --version
       - name: Configure
-        run: ${{ matrix.configure }}
+        run: cmake -B build -A x64
       - name: Build
         run: cmake --build build --config Release --target MixPilot_VST3
       - name: Upload plugin
         uses: actions/upload-artifact@v5
         with:
-          name: MixPilot-VST3-${{ matrix.name }}
+          name: MixPilot-VST3-Windows
+          path: build/MixPilot_artefacts/Release/VST3/
+
+  macos:
+    name: macOS
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Show tools
+        run: cmake --version
+      - name: Configure
+        run: cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+      - name: Build
+        run: cmake --build build --config Release --target MixPilot_VST3
+      - name: Upload plugin
+        uses: actions/upload-artifact@v5
+        with:
+          name: MixPilot-VST3-macOS
           path: build/MixPilot_artefacts/Release/VST3/

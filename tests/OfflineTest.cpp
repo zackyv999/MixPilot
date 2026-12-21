@@ -7,9 +7,104 @@ static void setParam (MixPilotProcessor& p, const char* id, float plain)
     prm->setValueNotifyingHost (prm->convertTo0to1 (plain));
 }
 
+static int failures = 0;
+static void check (bool ok, const juce::String& what)
+{
+    std::cout << (ok ? "  ok    " : "  FAIL  ") << what << "\n";
+    if (! ok) ++failures;
+}
+
+static void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
+
+// Level change (dB) of the mid and side signals when a sine at `hz` with the given L/R gains runs through MonoLows at 120 Hz.
+struct MidSide { double mid, side, left, right; };
+static MidSide runMonoLows (double hz, float gl, float gr)
+{
+    const double fs = 48000.0; const int n = 96000;
+    juce::AudioBuffer<float> b (2, n);
+    for (int i = 0; i < n; ++i)
+    {
+        const float s = (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / fs);
+        b.setSample (0, i, gl * s); b.setSample (1, i, gr * s);
+    }
+    mp::MonoLows m; m.set (fs, 120.0f); m.process (b);
+    double pm = 0, ps = 0, pl = 0, pr = 0;
+    for (int i = n / 2; i < n; ++i)
+    {
+        const double l = b.getSample (0, i), r = b.getSample (1, i);
+        pm += 0.25 * (l + r) * (l + r); ps += 0.25 * (l - r) * (l - r); pl += l * l; pr += r * r;
+    }
+    const double ref = n / 4.0;   // power of a full-scale sine over the measured half
+    return { mp::powToDb (pm / ref), mp::powToDb (ps / ref), mp::powToDb (pl / ref), mp::powToDb (pr / ref) };
+}
+
+static void testMonoLows()
+{
+    std::cout << "Mono lows (120 Hz):\n";
+    for (double hz : { 30.0, 40.0, 60.0, 80.0, 100.0, 120.0, 160.0, 240.0, 500.0 })
+    {
+        const double side = runMonoLows (hz, 1.0f, -1.0f).side, mid = runMonoLows (hz, 1.0f, 1.0f).mid;
+        const bool ok = side < 0.1 && std::abs (mid) < 0.1 && (hz > 60.0 || side < -20.0) && (hz < 240.0 || side > -1.0);
+        check (ok, juce::String (hz, 0) + " Hz: side " + juce::String (side, 1) + " dB, mid " + juce::String (mid, 1) + " dB");
+    }
+    for (double hz : { 120.0, 160.0, 240.0 })
+    {
+        const auto r = runMonoLows (hz, 1.0f, 0.0f);   // hard-left sound must not jump to the right
+        check (r.left > r.right, juce::String (hz, 0) + " Hz panned left stays left (L " + juce::String (r.left, 1) + ", R " + juce::String (r.right, 1) + " dB)");
+    }
+}
+
+static double trackGainDb (MixPilotProcessor& p)
+{
+    juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer midi;
+    for (int k = 0; k < 40; ++k)   // long enough for the gain smoothing to settle
+    {
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < 512; ++i) b.setSample (c, i, 0.5f);
+        p.processBlock (b, midi);
+    }
+    return mp::gainToDb (b.getSample (0, 511) / 0.5f);
+}
+
+static void testFixAmount()
+{
+    std::cout << "Fix amount:\n";
+    auto expect = [] (MixPilotProcessor& p, double db, const juce::String& what)
+    {
+        const double got = trackGainDb (p);
+        check (std::abs (got - db) < 0.05, what + ": " + juce::String (got, 2) + " dB (expected " + juce::String (db, 2) + ")");
+    };
+    juce::MemoryBlock saved;
+    {
+        MixPilotProcessor track;
+        track.prepareToPlay (48000.0, 512);
+        {
+            MixPilotProcessor master;
+            setParam (master, "role", 1);
+            mp::Fix f; f.gainDb = -6.0f;
+            mp::MixBus::get().slots[(size_t) track.getSlot()].writeFix (f);
+            for (float amount : { 0.0f, 50.0f, 100.0f, 25.0f })
+            {
+                setParam (master, "amount", amount);
+                pump (400);
+                expect (track, -6.0 * amount / 100.0, "-6 dB fix at " + juce::String (amount, 0) + " %");
+            }
+        }
+        pump (400);
+        expect (track, -1.5, "master removed, keeps 25 %");
+        track.getStateInformation (saved);
+    }
+    MixPilotProcessor reloaded;
+    reloaded.prepareToPlay (48000.0, 512);
+    reloaded.setStateInformation (saved.getData(), (int) saved.getSize());
+    expect (reloaded, -1.5, "saved and reloaded, keeps 25 %");
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
+    testMonoLows();
+    testFixAmount();
+    std::cout << "\n";
     const double fs = 48000.0; const int bs = 512;
     MixPilotProcessor kick, bass, vox, pad, master;
     setParam (kick, "category", 0); setParam (bass, "category", 3); setParam (vox, "category", 4); setParam (pad, "category", 8);
@@ -74,5 +169,6 @@ int main()
     master.startListening(); render (20.0, true); master.stopListening();
     juce::MessageManager::getInstance()->runDispatchLoopUntil (700);
     for (auto& a : master.getReport().advice) if (a.slot < 0 && a.severity == 0) { std::cout << a.text << "\n"; break; }
-    return 0;
+    std::cout << (failures == 0 ? "\nAll checks passed.\n" : "\nSome checks FAILED.\n");
+    return failures == 0 ? 0 : 1;
 }

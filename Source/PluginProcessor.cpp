@@ -88,7 +88,7 @@ void MixPilotProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     }
     else if (slot >= 0)
     {
-        corrector.update (bus.slots[(size_t) slot], amountParam->load() / 100.0f);
+        corrector.update (bus.slots[(size_t) slot], trackAmount.load() / 100.0f);
         if (fixesParam->load() > 0.5f) corrector.process (buffer);
     }
 }
@@ -140,10 +140,11 @@ void MixPilotProcessor::timerCallback()
     if (isMasterRole())
     {
         int none = -1;
+        if (bus.masterSlot.load() < 0) bus.fixAmount = amountParam->load();   // publish before claiming the role
         bus.masterSlot.compare_exchange_strong (none, slot);
         s.isMaster = bus.masterSlot.load() == slot;
         outShortLufs = outMeter.shortTermLufs.load();
-        if (s.isMaster) bus.genre = (int) genreParam->load();
+        if (s.isMaster) { bus.genre = (int) genreParam->load(); bus.fixAmount = amountParam->load(); }
 
         const int g = (int) genreParam->load(), mono = monoBassParam->load() > 0.5f ? 1 : 0;
         const float amt = amountParam->load();
@@ -158,6 +159,7 @@ void MixPilotProcessor::timerCallback()
         int me = slot;
         bus.masterSlot.compare_exchange_strong (me, -1);
         s.isMaster = false;
+        if (bus.masterSlot.load() >= 0) trackAmount = bus.fixAmount.load();
     }
 
     s.category = (int) categoryParam->load();
@@ -306,6 +308,7 @@ void MixPilotProcessor::getStateInformation (juce::MemoryBlock& dest)
     auto state = apvts.copyState();
     juce::ValueTree extra ("MixPilot");
     extra.setProperty ("userName", userName, nullptr);
+    extra.setProperty ("trackAmount", trackAmount.load(), nullptr);
     if (slot >= 0)
     {
         float a[kFixFloats];
@@ -331,6 +334,7 @@ void MixPilotProcessor::setStateInformation (const void* data, int size)
     if (extra.isValid())
     {
         userName = extra.getProperty ("userName").toString();
+        trackAmount = juce::jlimit (0.0f, 100.0f, (float) extra.getProperty ("trackAmount", 75.0f));
         if (slot >= 0)
         {
             float a[kFixFloats];

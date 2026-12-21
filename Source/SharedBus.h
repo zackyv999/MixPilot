@@ -118,6 +118,7 @@ struct MixBus
     std::atomic<unsigned int> learnGeneration { 0 };
     std::atomic<int> masterSlot { -1 };
     std::atomic<int> genre { 0 };
+    std::atomic<float> fixAmount { 75.0f };   // the master's "Fix amount" (%); only valid while masterSlot >= 0
 
     std::mutex adviceMutex;
     std::map<int, juce::StringArray> adviceBySlot;   // advice lines per track slot (message thread)

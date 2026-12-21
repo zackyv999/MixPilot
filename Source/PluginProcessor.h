@@ -99,6 +99,9 @@ private:
     mp::MasterChain::Settings pendingSettings;
     std::atomic<bool> settingsDirty { false };
 
+    // Track role: the last "Fix amount" (%) received from the master, kept if the master goes away
+    std::atomic<float> trackAmount { 75.0f };
+
     JUCE_DECLARE_WEAK_REFERENCEABLE (MixPilotProcessor)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixPilotProcessor)
 };

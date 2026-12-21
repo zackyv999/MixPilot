@@ -27,7 +27,7 @@ struct Biquad
     void reset() { z1 = z2 = 0; }
     void setIdentity() { b0 = 1; b1 = b2 = a1 = a2 = 0; }
 
-    enum Type { LowPass, HighPass, Peak, LowShelf, HighShelf };
+    enum Type { LowPass, HighPass, AllPass, Peak, LowShelf, HighShelf };
 
     void set (Type t, double fs, double f, double q, double gainDb)
     {
@@ -39,6 +39,7 @@ struct Biquad
         {
             case LowPass:  B0 = (1 - cs) / 2; B1 = 1 - cs; B2 = (1 - cs) / 2; A0 = 1 + alpha; A1 = -2 * cs; A2 = 1 - alpha; break;
             case HighPass: B0 = (1 + cs) / 2; B1 = -(1 + cs); B2 = (1 + cs) / 2; A0 = 1 + alpha; A1 = -2 * cs; A2 = 1 - alpha; break;
+            case AllPass:  B0 = 1 - alpha; B1 = -2 * cs; B2 = 1 + alpha; A0 = 1 + alpha; A1 = -2 * cs; A2 = 1 - alpha; break;
             case Peak:     B0 = 1 + alpha * A; B1 = -2 * cs; B2 = 1 - alpha * A; A0 = 1 + alpha / A; A1 = -2 * cs; A2 = 1 - alpha / A; break;
             case LowShelf:
                 B0 = A * ((A + 1) - (A - 1) * cs + 2 * sA * alpha); B1 = 2 * A * ((A - 1) - (A + 1) * cs);
@@ -298,14 +299,21 @@ private:
 };
 
 //==============================================================================
-// Makes everything below `hz` mono (side signal low-cut).
+// Makes everything below `hz` mono: a 24 dB/oct (Linkwitz-Riley) low cut on the side signal.
+// The mid goes through the matching all-pass (same level, same phase shift as the side filter),
+// so sounds near the crossover keep their place in the stereo image.
 struct MonoLows
 {
-    Biquad lp1, lp2; bool on = false;
+    Biquad hp1, hp2, ap; bool on = false;
     void set (double fs, float hz)
     {
+        const bool wasOn = on;
         on = hz > 0;
-        if (on) { lp1.set (Biquad::LowPass, fs, hz, 0.707, 0); lp2 = lp1; lp1.reset(); lp2.reset(); }
+        if (! on) return;
+        hp1.set (Biquad::HighPass, fs, hz, 0.7071, 0);
+        hp2.set (Biquad::HighPass, fs, hz, 0.7071, 0);
+        ap.set (Biquad::AllPass, fs, hz, 0.7071, 0);
+        if (! wasOn) { hp1.reset(); hp2.reset(); ap.reset(); }   // keep running filters going, or a settings change would click
     }
     void process (juce::AudioBuffer<float>& buf)
     {
@@ -313,9 +321,8 @@ struct MonoLows
         float* L = buf.getWritePointer (0); float* R = buf.getWritePointer (1);
         for (int i = 0; i < buf.getNumSamples(); ++i)
         {
-            const float m = 0.5f * (L[i] + R[i]);
-            float s = 0.5f * (L[i] - R[i]);
-            s -= lp2.process (lp1.process (s));
+            const float m = ap.process (0.5f * (L[i] + R[i]));
+            const float s = hp2.process (hp1.process (0.5f * (L[i] - R[i])));
             L[i] = m + s; R[i] = m - s;
         }
     }
